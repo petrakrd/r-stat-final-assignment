@@ -1,0 +1,166 @@
+---
+title: "Final Assignment - The Office"
+output: html_document
+author: Petra Kóródi
+date: "2026-05-16"
+---
+
+```{r setup}
+# Ensure that all code chunks are visible in the final HTML
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+```
+
+## Introduction
+This project analyzes the "The Office" IMDB Ratings dataset from the Tidy Tuesday project (2020-03-17). The main objectives are to perform exploratory data analysis, build and compare statistical models, and provide results.
+
+## 1. Reproducible Data Reading
+First, I load the necessary libraries and read the dataset from the Tidy Tuesday GitHub repository.
+```{r}
+
+#install.packages(c("tidyverse", "car", "lmtest", "broom"))
+
+library(tidyverse)
+library(car)      # VIF and diagnostic 
+library(lmtest)   # homoscedasticity
+library(broom)    # tidy model outputs
+
+# read data with a link
+url <- "https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2020/2020-03-17/office_ratings.csv"
+office_ratings <- read_csv(url)
+
+# check the first few rows 
+head(office_ratings)
+```
+
+## 2. Exploratory Data Analysis (EDA)
+I have `r nrow(office_ratings)` episodes in total across 9 seasons.
+
+### 2.1 Distribution of IMDB Ratings across Seasons
+```{r}
+
+# convert season to a factor for categorical plotting
+office_ratings <- office_ratings %>%
+  mutate(season_factor = as.factor(season))
+
+# boxplot of ratings by season
+ggplot(office_ratings, aes(x = season_factor, y = imdb_rating, fill = season_factor)) +
+  geom_boxplot(alpha = 0.7, show.legend = FALSE) +
+  scale_fill_viridis_d() +
+  labs(
+    title = "IMDB Ratings of 'The Office' Episodes by Season",
+    x = "Season",
+    y = "IMDB Rating"
+  ) +
+  theme_minimal()
+
+```
+
+- There is a noticeable drop in Season 8 (likely corresponding to the departure of the main character), and a slight recovery in Season 9. 
+
+### 2.2 Ratings vs. Total Votes
+Now I could see if there is a relationship between how many people voted (total_votes) and the imdb_rating. Because votes can be highly skewed (some finales have massive vote counts), a logarithmic scale for the x-axis should be used
+```{r}
+
+# scatter plot with a linear trend line
+ggplot(office_ratings, aes(x = total_votes, y = imdb_rating)) +
+  geom_point(alpha = 0.5, color = "blue") +
+  geom_smooth(method = "lm", color = "red", se = TRUE) +
+  scale_x_log10() +  
+  labs(
+    title = "IMDB Rating vs. Total Votes (Log Scale)",
+    x = "Total Votes (Log10 Scale)",
+    y = "IMDB Rating"
+  ) +
+  theme_minimal()
+
+```
+
+- There appears to be a strong positive linear association. Episodes with higher ratings tend to receive exponentially more votes 
+
+# 3. Statistical Modeling
+The main research question is: How do the season number and the total number of votes predict the overall IMDB rating of an episode?
+
+Hypotheses:
+- There is a significant difference in ratings across different seasons (e.g., later seasons might have lower ratings).
+- The total number of votes is positively associated with the IMDB rating, as highly rated, iconic episodes tend to generate more engagement.
+
+To test these hypotheses and find the best fit, I will build and compare two linear regression models:
+1. **Simple Model:** Predicting IMDB rating using only the log-transformed total votes.
+2. **Complex Model:** Predicting IMDB rating using both log-transformed total votes and the season factor.
+
+```{r}
+# create the log-transformed variable
+office_data_model <- office_ratings %>%
+  mutate(log_votes = log10(total_votes))
+
+# fitting the simple model (only votes)
+simple_model <- lm(imdb_rating ~ log_votes, data = office_data_model)
+
+# fitting the complex model  
+complex_model <- lm(imdb_rating ~ season_factor + log_votes, data = office_data_model)
+
+# Model comparison using ANOVA
+anova(simple_model, complex_model)
+
+# Summary of the preferred complex model
+summary(complex_model)
+
+```
+
+- The model explains approximately 63.5% of the variance in IMDB ratings (Adjusted R-squared = 0.6353).
+
+- The overall model is significant (p < 0.001).
+
+- log_votes is a significant positive predictor: an increase in the magnitude of votes is associated with a higher IMDB rating.
+
+- Compared to Season 1 (which acts as the baseline), all seasons have significantly higher ratings. However, there is a "drop" in Season 8: its coefficient (+0.724) is lower than the peak mid-seasons (e.g., Season 5 at +1.108) when adjusting for votes.
+
+# 4. Model Diagnostics (Assumption Checks)
+## 4.1 Checking Linearity and Homoscedasticity
+I will plot the Residuals vs. Fitted values to check if the variance of the errors is constant (homoscedasticity) 
+```{r}
+
+# Residuals vs Fitted plot
+plot(complex_model, 1)
+
+# Homoscedasticity
+bptest(complex_model)
+
+```
+
+- The points in the Residuals vs Fitted plot are randomly scattered around the zero line, suggesting linearity holds. The Breusch-Pagan test yields a p-value > 0.05, meaning I could not reject the null hypothesis of constant variance. Homoscedasticity is met.
+
+## 4.2 Checking Normality of Residuals
+To check if the residuals are normally distributed a Q-Q plot and the Shapiro-Wilk test can be used.
+```{r}
+
+# Q-Q plot
+plot(complex_model, 2)
+
+# Shapiro-Wilk test
+shapiro.test(residuals(complex_model))
+
+```
+
+- The Q-Q plot shows most points falling along the reference line ( with minor deviations at the tails). The Shapiro-Wilk test indicates some deviation from normality (p < 0.05), but given the sample size (N=188), linear regression is robust to slight deviations from normality.
+
+## 4.3 Checking Multicollinearity
+I check the VIF to ensure the predictors are not too highly correlated with each other.
+```{r}
+
+# check VIF values
+vif(complex_model)
+
+```
+
+- All VIF values are below the threshold of 5, so there is no multicollinearity between the season and the number of votes.
+
+# Conclusion
+In this analysis, I investigated what drives the IMDB ratings of "The Office" episodes.
+The statistical model confirmed the following:
+
+- Fan Engagement: There is a strong, significant positive relationship between the number of votes an episode receives and its rating.
+
+- Seasonality: The season impacts the rating. Controlling for engagement, while all later seasons perform better than Season 1, Season 8 shows a distinct drop in quality compared to the show's peak seasons (Seasons 3-7), which aligns with the departure of the main character (Steve Carell)
+
+- The residual diagnostics verified that our multiple linear regression model is reliable, passing the checks for homoscedasticity and multicollinearity.
